@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<!--
+  ROBÔ DA SALA — versão aparelho (voz-primeiro)
+  Roda no Chrome do Android ou dentro do Fully Kiosk Browser.
+  Para ligar o cérebro: toque e segure no rosto -> cole a URL do seu webhook do n8n.
+  Contrato do n8n:
+    - Recebe POST JSON: { "message": "<fala do usuario>", "sessionId": "<id>" }
+    - Deve responder: { "reply": "<texto para falar>" }  (ou texto puro)
+  Prof. Maicon | IA na Sala
+-->
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Robô da Sala</title>
+<style>
+  :root{--bg1:#0b1020;--bg2:#141b33;--eye:#5de3ff;--glow:#2fd0ff;--txt:#e8eefc;--dim:#8da3c8;--btn:#2fd0ff;}
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;height:100%}
+  body{background:radial-gradient(130% 100% at 50% 0%,var(--bg2),var(--bg1));color:var(--txt);
+       font-family:system-ui,-apple-system,Roboto,sans-serif;overflow:hidden;user-select:none;
+       padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);}
+  @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+  #app{height:100vh;height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:18px 16px 26px}
+  #caption{min-height:1.4em;font-size:15px;color:var(--dim);text-align:center;max-width:720px}
+  #stage{flex:1;display:flex;align-items:center;justify-content:center;width:100%}
+  #reply{min-height:2.4em;font-size:19px;line-height:1.35;text-align:center;max-width:720px;margin-bottom:12px}
+  #status{font-size:13px;color:var(--dim);margin-top:8px;min-height:1.2em}
+
+  #face{width:min(82vw,360px);aspect-ratio:1/1;position:relative}
+  .eyes{position:absolute;top:30%;left:0;right:0;display:flex;justify-content:center;gap:16%}
+  .eye{width:22%;aspect-ratio:3/4;background:var(--eye);border-radius:40%;
+       box-shadow:0 0 28px var(--glow),0 0 60px rgba(47,208,255,.35);transition:transform .12s ease;transform-origin:center}
+  #face.blink .eye{transform:scaleY(.12)}
+  #face.listening .eyes{animation:pulse 1s ease-in-out infinite}
+  @keyframes pulse{0%,100%{transform:translateY(0) scale(1)}50%{transform:translateY(-4px) scale(1.06)}}
+  .mouth{position:absolute;bottom:22%;left:50%;transform:translateX(-50%);width:34%;height:7%;
+         background:var(--eye);border-radius:0 0 60px 60px;box-shadow:0 0 22px var(--glow);transition:height .15s,border-radius .15s}
+  #face.speaking .mouth{animation:talk .28s ease-in-out infinite}
+  @keyframes talk{0%,100%{height:6%}50%{height:18%}}
+  #face.thinking .mouth{width:12%;height:12%;border-radius:50%}
+  .dots{position:absolute;bottom:12%;left:0;right:0;text-align:center;font-size:26px;letter-spacing:4px;color:var(--eye);opacity:0}
+  #face.thinking .dots{opacity:1;animation:bd 1.2s infinite}
+  @keyframes bd{0%,100%{opacity:.3}50%{opacity:1}}
+
+  #overlay{position:fixed;inset:0;background:rgba(6,10,22,.96);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:22px;z-index:10;text-align:center;padding:24px}
+  #overlay h1{font-size:22px;margin:0;font-weight:700}
+  #overlay p{color:var(--dim);margin:0;max-width:300px}
+  #startBtn{border:none;border-radius:40px;padding:18px 36px;font-size:19px;font-weight:700;background:var(--btn);color:#06243a;box-shadow:0 8px 30px rgba(47,208,255,.4)}
+
+  #cfg{position:fixed;inset:0;background:rgba(6,10,22,.97);display:none;flex-direction:column;align-items:center;justify-content:center;gap:16px;z-index:20;padding:28px;text-align:center}
+  #cfg input{width:100%;max-width:440px;border-radius:14px;border:1px solid #2b3a63;background:#0e1631;color:var(--txt);padding:14px 16px;font-size:16px}
+  #cfg .row{display:flex;gap:10px}
+  #cfg button{border:none;border-radius:14px;padding:14px 20px;font-size:16px;font-weight:600}
+  #saveCfg{background:var(--btn);color:#06243a}#closeCfg{background:#2b3a63;color:var(--txt)}
+  #cfg small{color:var(--dim);max-width:440px}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="caption"></div>
+  <div id="stage">
+    <div id="face">
+      <div class="eyes"><div class="eye"></div><div class="eye"></div></div>
+      <div class="mouth"></div><div class="dots">• • •</div>
+    </div>
+  </div>
+  <div style="width:100%;display:flex;flex-direction:column;align-items:center">
+    <div id="reply"></div>
+    <div id="status"></div>
+  </div>
+</div>
+
+<div id="overlay">
+  <h1>Robô da Sala</h1>
+  <p>Toque para ligar. Depois é só falar — ele ouve e responde sozinho.</p>
+  <button id="startBtn">▶ Ligar o robô</button>
+  <p style="font-size:12px">Dica: toque e segure no rosto para configurar o n8n.</p>
+</div>
+
+<div id="cfg">
+  <h2 style="margin:0">Cérebro (n8n)</h2>
+  <input id="hookUrl" placeholder="https://seu-n8n.../webhook/robo" autocomplete="off">
+  <small>Cole a URL do webhook. Vazio = modo teste. Ele envia {message, sessionId} e espera {reply}.</small>
+  <div class="row"><button id="saveCfg">Salvar</button><button id="closeCfg">Fechar</button></div>
+</div>
+
+<script>
+(function(){
+  const face=document.getElementById('face'), caption=document.getElementById('caption'),
+        reply=document.getElementById('reply'), statusEl=document.getElementById('status'),
+        overlay=document.getElementById('overlay'), startBtn=document.getElementById('startBtn'),
+        cfg=document.getElementById('cfg'), hookUrl=document.getElementById('hookUrl'),
+        saveCfg=document.getElementById('saveCfg'), closeCfg=document.getElementById('closeCfg');
+
+  const SID = 'robo-' + Math.random().toString(36).slice(2,9);
+  let recog=null, running=false, speaking=false, processing=false, wakeLock=null;
+
+  function getHook(){ try{ return localStorage.getItem('robo_hook')||''; }catch(e){ return ''; } }
+  function setHook(v){ try{ localStorage.setItem('robo_hook',v); }catch(e){} }
+
+  function setState(s){ face.classList.remove('listening','thinking','speaking'); if(s) face.classList.add(s); }
+  function setStatus(t){ statusEl.textContent=t||''; }
+  function showCaption(t){ caption.textContent=t||''; }
+  function showReply(t){ reply.textContent=t||''; }
+
+  function blink(){ face.classList.add('blink'); setTimeout(()=>face.classList.remove('blink'),140); }
+  setInterval(()=>{ if(!face.classList.contains('listening') && Math.random()<0.6) blink(); },2600);
+
+  // ---- tela de ligar ----
+  startBtn.addEventListener('click', async ()=>{
+    overlay.style.display='none';
+    try{ if(document.documentElement.requestFullscreen) await document.documentElement.requestFullscreen(); }catch(e){}
+    requestWake();
+    startListening();
+  });
+
+  // ---- configuração (segurar no rosto) ----
+  let pressTimer=null;
+  face.addEventListener('touchstart', ()=>{ pressTimer=setTimeout(openCfg,800); });
+  face.addEventListener('touchend', ()=>{ clearTimeout(pressTimer); });
+  face.addEventListener('mousedown', ()=>{ pressTimer=setTimeout(openCfg,800); });
+  face.addEventListener('mouseup', ()=>{ clearTimeout(pressTimer); });
+  function openCfg(){ hookUrl.value=getHook(); cfg.style.display='flex'; stopListening(); }
+  saveCfg.addEventListener('click', ()=>{ setHook(hookUrl.value.trim()); cfg.style.display='none'; startListening(); });
+  closeCfg.addEventListener('click', ()=>{ cfg.style.display='none'; startListening(); });
+
+  async function requestWake(){
+    try{ if('wakeLock' in navigator){ wakeLock=await navigator.wakeLock.request('screen'); } }catch(e){}
+  }
+  document.addEventListener('visibilitychange', ()=>{ if(document.visibilityState==='visible'){ requestWake(); if(running) startListening(); } });
+
+  // ---- reconhecimento de voz ----
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  function startListening(){
+    if(!SR){ setStatus('Este navegador não reconhece voz. Use o Chrome.'); return; }
+    if(running || speaking || processing) return;
+    recog = new SR();
+    recog.lang='pt-BR'; recog.interimResults=true; recog.continuous=false; recog.maxAlternatives=1;
+    let finalTxt='';
+    recog.onstart=()=>{ running=true; setState('listening'); setStatus('Ouvindo...'); };
+    recog.onresult=(ev)=>{
+      let interim='';
+      for(let i=ev.resultIndex;i<ev.results.length;i++){
+        const r=ev.results[i];
+        if(r.isFinal) finalTxt+=r[0].transcript; else interim+=r[0].transcript;
+      }
+      showCaption((finalTxt+' '+interim).trim());
+    };
+    recog.onerror=(e)=>{ setStatus(e.error==='not-allowed'?'Microfone bloqueado nas permissões.':''); };
+    recog.onend=()=>{
+      running=false;
+      const said=finalTxt.trim();
+      if(said){ process(said); }
+      else if(!speaking && !processing && cfg.style.display!=='flex'){ setTimeout(startListening,350); }
+    };
+    try{ recog.start(); }catch(e){ setTimeout(startListening,500); }
+  }
+  function stopListening(){ running=false; try{ if(recog) recog.stop(); }catch(e){} }
+
+  // ---- cérebro ----
+  async function askBrain(text){
+    const url=getHook();
+    if(!url){
+      const r=["Ouvi você! Estou em modo teste — ligue o n8n para eu pensar de verdade.",
+               "Beleza! Quando o cérebro estiver conectado eu respondo isso pra valer.",
+               "Entendi: "+text+". Por enquanto estou só testando a voz."];
+      return r[Math.floor(Math.random()*r.length)];
+    }
+    const res=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},
+                             body:JSON.stringify({message:text,sessionId:SID})});
+    const ct=res.headers.get('content-type')||'';
+    if(ct.includes('application/json')){
+      const j=await res.json();
+      return j.reply||j.output||j.text||j.message||JSON.stringify(j);
+    }
+    return (await res.text()).trim();
+  }
+
+  async function process(text){
+    processing=true; stopListening();
+    showCaption(text); showReply(''); setState('thinking'); setStatus('Pensando...');
+    let out='';
+    try{ out=await askBrain(text); }catch(e){ out='Não consegui falar com o cérebro agora.'; }
+    if(!out) out='Hmm, não veio resposta.';
+    showReply(out);
+    await speak(out);
+    processing=false; setStatus('');
+    startListening();
+  }
+
+  // ---- fala ----
+  let voicePt=null;
+  function pickVoice(){ const vs=speechSynthesis.getVoices(); voicePt=vs.find(v=>/pt[-_]?BR/i.test(v.lang))||vs.find(v=>/^pt/i.test(v.lang))||null; }
+  if('speechSynthesis' in window){ pickVoice(); speechSynthesis.onvoiceschanged=pickVoice; }
+  function speak(text){
+    return new Promise(resolve=>{
+      if(!('speechSynthesis' in window)){ resolve(); return; }
+      speaking=true; setState('speaking'); setStatus('');
+      const u=new SpeechSynthesisUtterance(text.slice(0,2000));
+      u.lang='pt-BR'; if(voicePt) u.voice=voicePt; u.rate=1; u.pitch=1;
+      u.onend=()=>{ speaking=false; setState(''); resolve(); };
+      u.onerror=()=>{ speaking=false; setState(''); resolve(); };
+      try{ speechSynthesis.cancel(); speechSynthesis.speak(u); }catch(e){ speaking=false; resolve(); }
+    });
+  }
+})();
+</script>
+</body>
+</html>
